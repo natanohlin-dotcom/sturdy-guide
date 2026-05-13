@@ -12,14 +12,19 @@ def fetch_financials():
         ticker_symbol = request.json.get('ticker')
         stock = yf.Ticker(ticker_symbol)
 
-        # Hämta historisk finansiell data (Resultaträkning)
+        # 1. Försök hämta finansiell data (Resultaträkning)
         fin = stock.financials
 
+        # 2. FALLBACK: Om den gamla metoden är tom, prova den nya metoden
+        if fin is None or fin.empty:
+            fin = stock.income_stmt
+
+        # 3. Om den FORTFARANDE är tom, kasta ett fel
         if fin is None or fin.empty:
             return jsonify({'status': 'error',
-                            'message': 'Ingen finansiell historik hittades för denna ticker hos Yahoo Finance.'})
+                            'message': 'Ingen finansiell historik hittades för denna ticker. Yahoo Finance blockerar eventuellt förfrågan.'})
 
-        # Ta upp till de 4 senaste åren (ibland finns färre)
+        # Ta upp till de 4 senaste åren
         num_cols = min(4, len(fin.columns))
         fin = fin.iloc[:, :num_cols]
         years = [str(col)[:4] for col in fin.columns]
@@ -29,7 +34,6 @@ def fetch_financials():
 
         for metric in metrics:
             if metric in fin.index:
-                # Säkra upp för NaN (Not a Number) värden
                 historical_data[metric] = [
                     round(val / 1000000, 1) if pd.notna(val) else 0
                     for val in fin.loc[metric].values
@@ -37,7 +41,7 @@ def fetch_financials():
             else:
                 historical_data[metric] = ['N/A'] * len(years)
 
-        # Hämta aktuella nyckeltal (använder .get() för att undvika krasch om nyckeln saknas)
+        # Hämta aktuella nyckeltal
         info = stock.info
 
         def safe_get_ratio(key):
@@ -60,7 +64,8 @@ def fetch_financials():
         })
 
     except Exception as e:
-        return jsonify({'status': 'error', 'message': str(e)}), 400
+        # Fånga upp och skicka tillbaka exakt vad som kraschade
+        return jsonify({'status': 'error', 'message': f'Systemfel: {str(e)}'}), 400
 
 
 @app.route('/calculate_dcf', methods=['POST'])
